@@ -72,7 +72,7 @@ for l, chapter in chapters.items():
             curr_chap = Chapter(l, title, txt)
             contents.append(curr_chap)
             break
-now = datetime.datetime.now().strftime("%Y-%m-%d_%H:%M:%S")
+now = datetime.datetime.now().strftime("%Y-%m-%d_%H_%M_%S")
 
 with open(f'{now}.txt', 'w') as f:
     lines = [f"chapter_title : {ch.title}\n chapter_num : {ch.num}\n chapter_content : {ch.text}\n\n" for ch in contents]
