@@ -1,13 +1,10 @@
-
-# small_colon =  re.compile(r'(^[a-z])(*.):\n')
-# capital_colon = re.compile(r'(^[A-Z])(*.):\n')
-# small_plain = re.compile(r'(^[a-z])(*.)\n')
-# capital_plain = re.compile(r'(^[A-Z])(*.)\n')
-# small_dead = re.compile(r'(^[a-z])(*.)(,|.)')
-# capital_dead = re.compile(r'(^[A-Z])(*.)(,|.)')
-
 import re
 import datetime
+from sentence_transformers import SentenceTransformer
+import faiss
+import numpy as np
+
+#chunking
 chapter = re.compile(r'{ (\d+) }(.*?)(?={|\Z)', re.DOTALL)
 
 class Chapter:
@@ -19,7 +16,7 @@ contents = [] # hold the content of all the chapter objects
 
 
 chapters = {}
-with open('./rag_initial/book_for_numbers.txt', 'r') as f:
+with open('./rag_initial/book_for_numbers.txt', encoding='utf-8') as f:
     content = f.read()
     chs = chapter.findall(content)
     for i, ch in chs:
@@ -74,7 +71,7 @@ for l, chapter in chapters.items():
             break
 now = datetime.datetime.now().strftime("%Y-%m-%d_%H_%M_%S")
 
-with open(f'{now}.txt', 'w') as f:
+with open(f'{now}.txt','w', encoding='utf-8') as f:
     lines = [f"chapter_title : {ch.title}\n chapter_num : {ch.num}\n chapter_content : {ch.text}\n\n" for ch in contents]
     f.writelines(lines)
     
@@ -86,8 +83,9 @@ class Chunk:
         self.ch_title = ch_title
         self.chunk_parent_para = chunk_parent_para
         self.chunk_text = chunk_text
-parent_chunk_size = 2000
-child_chunk_size = 450
+parent_chunk_size = 4000
+child_chunk_size = 1450
+overlap_size = 200
 
 for chapter in contents:
     chunk_chapter_name = chapter.title
@@ -95,11 +93,63 @@ for chapter in contents:
     chapter_text = chapter.text
     parent_chunks = [chapter_text[i: i + parent_chunk_size] for i in range(0,len(chapter_text),parent_chunk_size)]
     for p, parent_chunk in enumerate(parent_chunks):
-        child_chunks = [parent_chunk[i:i + child_chunk_size] for i in range(0, len(parent_chunk), child_chunk_size)]
+        child_chunks = []
+        for i in range(0, len(parent_chunk), child_chunk_size - overlap_size):
+            actual_content = parent_chunk[i:i + child_chunk_size]
+            child_chunks.append(actual_content)
         for c, child_chunk in enumerate(child_chunks):
             ch_id = f"{chunk_chapter_num:02}_{p:02}_{c:02}"
             chunk = Chunk(ch_id,parent_chunk, child_chunk, chunk_chapter_num, chunk_chapter_name)
             chunks.append(chunk)
 
-for ch in chunks:
-    print(vars(ch))
+
+#embedding
+model = SentenceTransformer(
+    "nomic-ai/nomic-embed-text-v1.5",
+    trust_remote_code=True
+)
+
+raw_chunk_text = [ch.chunk_text for ch in chunks]
+
+# Embed book passages
+documents = ["search_document: " + chunk for chunk in raw_chunk_text]
+
+doc_embeddings = model.encode(
+    documents,
+    normalize_embeddings=True,
+    show_progress_bar=True
+)
+
+
+# Embed a question
+query = "WHat you really mean by illusion of rereading and how to overcome it and what exactly is wrong like how reading is bad"
+
+query_embedding = model.encode(
+    ["search_query: " + query],
+    normalize_embeddings=True
+)
+
+vectors = np.asarray(
+    doc_embeddings,
+    dtype="float32"
+)
+
+
+dimension = vectors.shape[1]
+index = faiss.IndexFlatIP(dimension)
+index.add(vectors)
+
+query_vector = np.asarray(
+    query_embedding,
+    dtype="float32"
+)
+scores, indices = index.search(query_vector, k=6)
+
+for idx, score in zip(indices[0], scores[0]):
+    chunk = chunks[idx]
+    print("Score:", score)
+    print("Chapter:", chunk.ch_num)
+    print("Title:", chunk.ch_title)
+    print("Chunk ID:", chunk.chunk_id)
+    print("Passage:", chunk.chunk_text)
+    print("-" * 50)
